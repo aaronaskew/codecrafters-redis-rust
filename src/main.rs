@@ -1,6 +1,9 @@
 #![allow(unused_imports)]
 use anyhow::Result;
-use std::{io::{Read, Write}, time::Duration};
+use std::{
+    io::{Read, Write},
+    time::Duration,
+};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -12,7 +15,7 @@ async fn main() -> Result<()> {
     loop {
         let (stream, _) = listener.accept().await?;
 
-        tokio::spawn(handle_stream(stream));
+        tokio::spawn(async move { handle_stream(stream).await });
     }
 }
 
@@ -21,9 +24,9 @@ async fn handle_stream(stream: tokio::net::TcpStream) -> Result<()> {
 
     let mut stream = stream.into_std()?;
 
-    println!("read_timeout: {:?}", stream.read_timeout()?);
-    stream.set_read_timeout(Some(Duration::from_millis(10000)))?;
-    println!("read_timeout: {:?}", stream.read_timeout()?);
+    // println!("read_timeout: {:?}", stream.read_timeout()?);
+    // stream.set_read_timeout(Some(Duration::from_millis(10000)))?;
+    // println!("read_timeout: {:?}", stream.read_timeout()?);
 
     let mut buf = [0; 512];
 
