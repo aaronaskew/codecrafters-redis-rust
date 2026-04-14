@@ -30,8 +30,8 @@ async fn handle_stream(stream: tokio::net::TcpStream) -> Result<()> {
     loop {
         let read_count = stream.read(&mut buf)?;
 
-        println!("read_count={read_count}");
-        println!("{:?}", String::from_utf8_lossy(&buf));
+        // println!("read_count={read_count}");
+        // println!("{:?}", String::from_utf8_lossy(&buf));
 
         // if read_count == 0 {
         //     break;
