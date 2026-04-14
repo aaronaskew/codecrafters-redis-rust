@@ -1,42 +1,46 @@
 #![allow(unused_imports)]
-use std::{
-    io::{Read, Write},
-    net::TcpListener,
-};
+use anyhow::Result;
+use std::{io::{Read, Write}, time::Duration};
+use tokio::net::TcpListener;
 
-fn main() -> anyhow::Result<()> {
-    // You can use print statements as follows for debugging, they'll be visible when running tests.
-    println!("Logs from your program will appear here!");
-
-    // Uncomment the code below to pass the first stage
-
-    let listener = TcpListener::bind("127.0.0.1:6379")?;
+#[tokio::main]
+async fn main() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:6379").await?;
 
     println!("listening on 127.0.0.1:6379");
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(mut stream) => {
-                println!("accepted new connection");
+    loop {
+        let (stream, _) = listener.accept().await?;
 
-                let mut buf = [0; 512];
-
-                loop {
-                    let read_count = stream.read(&mut buf)?;
-
-                    if read_count == 0 {
-                        break;
-                    }
-
-                    println!("read_count={read_count}");
-                    stream.write_all(b"+PONG\r\n").unwrap();
-                }
-            }
-            Err(e) => {
-                println!("error: {}", e);
-            }
-        }
+        tokio::spawn(handle_stream(stream));
     }
+}
+
+async fn handle_stream(stream: tokio::net::TcpStream) -> Result<()> {
+    println!("accepted new connection from: {}", stream.peer_addr()?);
+
+    let mut stream = stream.into_std()?;
+
+    println!("read_timeout: {:?}", stream.read_timeout()?);
+    stream.set_read_timeout(Some(Duration::from_millis(10000)))?;
+    println!("read_timeout: {:?}", stream.read_timeout()?);
+
+    let mut buf = [0; 512];
+
+    loop {
+        let read_count = stream.read(&mut buf)?;
+
+        println!("read_count={read_count}");
+        println!("{:?}", String::from_utf8_lossy(&buf));
+
+        // if read_count == 0 {
+        //     break;
+        // }
+
+        stream.write_all(b"+PONG\r\n")?;
+    }
+
+    println!("closing stream from: {}", stream.peer_addr()?);
 
     Ok(())
 }
