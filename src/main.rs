@@ -1,10 +1,14 @@
 #![allow(unused_imports)]
 use anyhow::Result;
+use bytes::Bytes;
 use std::{
     io::{Read, Write},
     time::Duration,
 };
-use tokio::net::TcpListener;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -19,31 +23,18 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn handle_stream(stream: tokio::net::TcpStream) -> Result<()> {
-    println!("accepted new connection from: {}", stream.peer_addr()?);
-
-    let mut stream = stream.into_std()?;
-
-    // println!("read_timeout: {:?}", stream.read_timeout()?);
-    // stream.set_read_timeout(Some(Duration::from_millis(10000)))?;
-    // println!("read_timeout: {:?}", stream.read_timeout()?);
-
-    let mut buf = [0; 512];
-
+async fn handle_stream(mut stream: TcpStream) -> Result<()> {
     loop {
-        let read_count = stream.read(&mut buf)?;
+        let mut buf = [0; 1024];
 
-        // println!("read_count={read_count}");
-        // println!("{:?}", String::from_utf8_lossy(&buf));
+        let num_bytes_read = stream.read(&mut buf).await?;
 
-        // if read_count == 0 {
-        //     break;
-        // }
+        if num_bytes_read == 0 {
+            break;
+        }
 
-        stream.write_all(b"+PONG\r\n")?;
+        stream.write_all(b"+PONG\r\n").await?;
     }
-
-    println!("closing stream from: {}", stream.peer_addr()?);
 
     Ok(())
 }
