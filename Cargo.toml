@@ -7,5 +7,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.102"                                  # error handling
 bytes = "1.11.1"                                    # helps manage buffers
+nom = "8.0.0"
+nom-supreme = "0.8.0"
 thiserror = "2.0.18"                                # error handling
-tokio = { version = "1.51.1", features = ["full"] } # async networking
+tokio = { version = "1.52.1", features = ["full"] } # async networking
