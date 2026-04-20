@@ -16,6 +16,7 @@ pub enum Command {
     RPush { key: String, vals: Vec<Bytes> },
     LRange { key: String, start: i64, stop: i64 },
     LPush { key: String, vals: Vec<Bytes> },
+    LLen { key: String },
 }
 
 #[derive(Debug, Clone)]

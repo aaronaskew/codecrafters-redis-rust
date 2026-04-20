@@ -208,6 +208,21 @@ async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
 
             stream.write_all(&resp_integer(length as i64)).await?;
         }
+        Command::LLen { key } => {
+            let mut length = 0;
+
+            {
+                let db_lock = db.lock().unwrap();
+
+                if let Some(value) = db_lock.get(&key)
+                    && let RedisData::List { list } = &value.data
+                {
+                    length = list.len();
+                }
+            }
+
+            stream.write_all(&resp_integer(length as i64)).await?;
+        }
     }
     Ok(())
 }
