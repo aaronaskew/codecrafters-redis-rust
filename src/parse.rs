@@ -119,6 +119,26 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                             stop,
                         })
                     }
+                    "LPUSH"
+                        if v.len() >= 3
+                            && let RespElement::BulkString { val: key } = &v[1] =>
+                    {
+                        let vals = v[2..]
+                            .iter()
+                            .filter_map(|val| {
+                                if let RespElement::BulkString { val } = val {
+                                    Some(Bytes::from(val.clone()))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect::<Vec<_>>();
+
+                        Ok(Command::LPush {
+                            key: key.into(),
+                            vals,
+                        })
+                    }
 
                     _cmd => Err(nom::error::Error::new(
                         String::from_utf8_lossy(input).into(),
@@ -134,21 +154,24 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
 
 fn parse_resp_array(input: &[u8]) -> IResult<&[u8], Vec<RespElement>> {
     // println!("resp_array");
-    preceded(char('*'), (complete::usize, crlf, many0(parse_resp_element)))
-        .map_res(|(count, _, v)| {
-            // println!("resp_array count={}", count);
-            // println!("resp_array vec.len={}", v.len());
+    preceded(
+        char('*'),
+        (complete::usize, crlf, many0(parse_resp_element)),
+    )
+    .map_res(|(count, _, v)| {
+        // println!("resp_array count={}", count);
+        // println!("resp_array vec.len={}", v.len());
 
-            if count != v.len() {
-                return Err(nom::error::Error::new(
-                    input,
-                    nom::error::ErrorKind::Many0Count,
-                ));
-            }
+        if count != v.len() {
+            return Err(nom::error::Error::new(
+                input,
+                nom::error::ErrorKind::Many0Count,
+            ));
+        }
 
-            Ok(v)
-        })
-        .parse(input)
+        Ok(v)
+    })
+    .parse(input)
 }
 
 /// This will eventually parse all the valid RespElement types

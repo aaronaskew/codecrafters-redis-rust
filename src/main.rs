@@ -177,6 +177,37 @@ async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
 
             stream.write_all(&resp_array(result_vec)).await?;
         }
+        Command::LPush { key, vals } => {
+            let length;
+
+            {
+                let mut db_lock = db.lock().unwrap();
+
+                let mut insert_new_list = false;
+
+                let list = if let Some(value) = db_lock.get_mut(&key) {
+                    match &mut value.data {
+                        RedisData::List { list } => list,
+                        _ => unimplemented!(),
+                    }
+                } else {
+                    insert_new_list = true;
+                    &mut VecDeque::new()
+                };
+
+                for val in vals {
+                    list.push_front(val);
+                }
+                length = list.len();
+
+                if insert_new_list {
+                    let list = list.to_owned();
+                    db_lock.insert(key, RedisValue::new(RedisData::List { list }, None));
+                }
+            }
+
+            stream.write_all(&resp_integer(length as i64)).await?;
+        }
     }
     Ok(())
 }
