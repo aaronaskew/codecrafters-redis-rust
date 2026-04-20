@@ -12,7 +12,7 @@ pub enum Command {
     Echo { val: String },
     Set { key: String, val: RedisValue },
     Get { key: String },
-    RPush { key: String, val: Bytes },
+    RPush { key: String, vals: Vec<Bytes> },
 }
 
 #[derive(Debug, Clone)]

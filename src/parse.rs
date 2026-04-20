@@ -87,12 +87,22 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                     }
                     "RPUSH"
                         if v.len() >= 3
-                            && let RespElement::BulkString { val: key } = &v[1]
-                            && let RespElement::BulkString { val } = &v[2] =>
+                            && let RespElement::BulkString { val: key } = &v[1] =>
                     {
+                        let vals = v[2..]
+                            .iter()
+                            .filter_map(|val| {
+                                if let RespElement::BulkString { val } = val {
+                                    Some(Bytes::from(val.clone()))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect::<Vec<_>>();
+
                         Ok(Command::RPush {
                             key: key.into(),
-                            val: Bytes::from(val.clone()),
+                            vals,
                         })
                     }
 

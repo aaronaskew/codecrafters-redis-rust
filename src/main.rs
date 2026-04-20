@@ -100,7 +100,7 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
                     })))
                     .await?;
             }
-            Command::RPush { key, val } => {
+            Command::RPush { key, vals } => {
                 let length;
 
                 {
@@ -109,14 +109,18 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
                     if let Some(value) = db_lock.get_mut(&key) {
                         match &mut value.data {
                             RedisData::List { data: list } => {
-                                list.push_back(val);
+                                for val in vals {
+                                    list.push_back(val);
+                                }
                                 length = list.len();
                             }
                             _ => unimplemented!(),
                         }
                     } else {
                         let mut list = VecDeque::new();
-                        list.push_back(val);
+                        for val in vals {
+                            list.push_back(val);
+                        }
                         length = list.len();
                         db_lock.insert(key, RedisValue::new(RedisData::List { data: list }, None));
                     }
