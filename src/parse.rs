@@ -15,7 +15,7 @@ use crate::resp::*;
 
 pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
     // println!("parse_command");
-    resp_array
+    parse_resp_array
         .map_res(|v| {
             if v.is_empty() {
                 return Err(nom::error::Error::new(
@@ -132,9 +132,9 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
         .parse(input)
 }
 
-fn resp_array(input: &[u8]) -> IResult<&[u8], Vec<RespElement>> {
+fn parse_resp_array(input: &[u8]) -> IResult<&[u8], Vec<RespElement>> {
     // println!("resp_array");
-    preceded(char('*'), (complete::usize, crlf, many0(resp_element)))
+    preceded(char('*'), (complete::usize, crlf, many0(parse_resp_element)))
         .map_res(|(count, _, v)| {
             // println!("resp_array count={}", count);
             // println!("resp_array vec.len={}", v.len());
@@ -152,7 +152,7 @@ fn resp_array(input: &[u8]) -> IResult<&[u8], Vec<RespElement>> {
 }
 
 /// This will eventually parse all the valid RespElement types
-fn resp_element(input: &[u8]) -> IResult<&[u8], RespElement> {
+fn parse_resp_element(input: &[u8]) -> IResult<&[u8], RespElement> {
     alt((
         parse_resp_simple_string,
         parse_resp_bulk_string,

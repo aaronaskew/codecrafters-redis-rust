@@ -54,107 +54,117 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
 
         println!("command: {:?}", command);
 
-        match command {
-            Command::Ping => stream.write_all(b"+PONG\r\n").await?,
-            Command::Echo { val } => {
-                stream.write_all(&resp_bulk_string(Some(val))).await?;
+        run(command, &db, &mut stream).await?;
+    }
+
+    Ok(())
+}
+
+async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
+    match command {
+        Command::Ping => stream.write_all(b"+PONG\r\n").await?,
+        Command::Echo { val } => {
+            stream.write_all(&resp_bulk_string(Some(val))).await?;
+        }
+        Command::Set { key, val } => {
+            {
+                let mut db = db.lock().unwrap();
+                db.insert(key, val);
             }
-            Command::Set { key, val } => {
-                {
-                    let mut db = db.lock().unwrap();
-                    db.insert(key, val);
-                }
-                stream
-                    .write_all(&resp_simple_string("OK".to_string())?)
-                    .await?;
-            }
-            Command::Get { key } => {
-                let value;
+            stream
+                .write_all(&resp_simple_string("OK".to_string())?)
+                .await?;
+        }
+        Command::Get { key } => {
+            let value;
 
-                {
-                    let db_lock = db.lock().unwrap();
+            {
+                let db_lock = db.lock().unwrap();
 
-                    let redis_value = db_lock.get(&key).cloned();
+                let redis_value = db_lock.get(&key).cloned();
 
-                    if let Some(redis_value) = redis_value {
-                        if let Some(expiration) = redis_value.expiration {
-                            let now = Instant::now();
-                            let expiration_time = redis_value.timestamp + expiration;
-                            if now < expiration_time {
-                                value = Some(redis_value.data);
-                            } else {
-                                value = None;
-                            }
-                        } else {
+                if let Some(redis_value) = redis_value {
+                    if let Some(expiration) = redis_value.expiration {
+                        let now = Instant::now();
+                        let expiration_time = redis_value.timestamp + expiration;
+                        if now < expiration_time {
                             value = Some(redis_value.data);
+                        } else {
+                            value = None;
                         }
                     } else {
-                        value = None;
+                        value = Some(redis_value.data);
                     }
+                } else {
+                    value = None;
                 }
+            }
 
-                stream
-                    .write_all(&resp_bulk_string(value.map(|value| match value {
-                        RedisData::String { data } => String::from_utf8_lossy(&data).into(),
+            stream
+                .write_all(&resp_bulk_string(value.map(|value| match value {
+                    RedisData::String { data } => String::from_utf8_lossy(&data).into(),
+                    _ => unimplemented!(),
+                })))
+                .await?;
+        }
+        Command::RPush { key, vals } => {
+            let length;
+
+            {
+                let mut db_lock = db.lock().unwrap();
+
+                let mut insert_new_list = false;
+
+                let list = if let Some(value) = db_lock.get_mut(&key) {
+                    match &mut value.data {
+                        RedisData::List { list } => list,
                         _ => unimplemented!(),
-                    })))
-                    .await?;
-            }
-            Command::RPush { key, vals } => {
-                let length;
-
-                {
-                    let mut db_lock = db.lock().unwrap();
-
-                    let mut insert_new_list = false;
-
-                    let list = if let Some(value) = db_lock.get_mut(&key) {
-                        match &mut value.data {
-                            RedisData::List { list } => list,
-                            _ => unimplemented!(),
-                        }
-                    } else {
-                        insert_new_list = true;
-                        &mut VecDeque::new()
-                    };
-
-                    for val in vals {
-                        list.push_back(val);
                     }
-                    length = list.len();
+                } else {
+                    insert_new_list = true;
+                    &mut VecDeque::new()
+                };
 
-                    if insert_new_list {
-                        let list = list.to_owned();
-                        db_lock.insert(key, RedisValue::new(RedisData::List { list }, None));
-                    }
+                for val in vals {
+                    list.push_back(val);
                 }
+                length = list.len();
 
-                stream.write_all(&resp_integer(length as i64)).await?;
+                if insert_new_list {
+                    let list = list.to_owned();
+                    db_lock.insert(key, RedisValue::new(RedisData::List { list }, None));
+                }
             }
-            Command::LRange { key, start, stop } => {
-                assert!(start >= 0);
-                assert!(stop >= 0);
 
-                let mut result_vec: Vec<RespElement> = vec![];
+            stream.write_all(&resp_integer(length as i64)).await?;
+        }
+        Command::LRange { key, start, stop } => {
+            let mut start = start;
+            let mut stop = stop;
 
-                // Mutex block
+            let mut result_vec: Vec<RespElement> = vec![];
+
+            // Mutex block
+            {
+                let db_lock = db.lock().unwrap();
+
+                if let Some(RedisValue {
+                    data,
+                    timestamp: _,
+                    expiration: _,
+                }) = db_lock.get(&key)
+                    && let RedisData::List { list } = data
                 {
-                    let db_lock = db.lock().unwrap();
+                    if start < 0 {
+                        start = (start + list.len() as i64).max(0);
+                    }
 
-                    if start <= stop
-                        && let Some(RedisValue {
-                            data,
-                            timestamp: _,
-                            expiration: _,
-                        }) = db_lock.get(&key)
-                        && let RedisData::List { list } = data
-                        && start < list.len() as i64
-                    {
-                        for val in list
-                            .iter()
-                            .take((stop as usize).min(list.len() - 1) + 1)
-                            .skip(start as usize)
-                        {
+                    if stop < 0 {
+                        stop = (stop + list.len() as i64).min(list.len() as i64 - 1);
+                    }
+
+                    if start < list.len() as i64 && start <= stop {
+                        for val in list.iter().take((stop as usize) + 1).skip(start as usize) {
                             let val = val.clone();
 
                             result_vec.push(RespElement::BulkString {
@@ -163,11 +173,10 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
                         }
                     }
                 }
-
-                stream.write_all(&resp_array(result_vec)).await?;
             }
+
+            stream.write_all(&resp_array(result_vec)).await?;
         }
     }
-
     Ok(())
 }
