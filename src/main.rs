@@ -106,23 +106,26 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
                 {
                     let mut db_lock = db.lock().unwrap();
 
-                    if let Some(value) = db_lock.get_mut(&key) {
+                    let mut insert_new_list = false;
+
+                    let list = if let Some(value) = db_lock.get_mut(&key) {
                         match &mut value.data {
-                            RedisData::List { data: list } => {
-                                for val in vals {
-                                    list.push_back(val);
-                                }
-                                length = list.len();
-                            }
+                            RedisData::List { list } => list,
                             _ => unimplemented!(),
                         }
                     } else {
-                        let mut list = VecDeque::new();
-                        for val in vals {
-                            list.push_back(val);
-                        }
-                        length = list.len();
-                        db_lock.insert(key, RedisValue::new(RedisData::List { data: list }, None));
+                        insert_new_list = true;
+                        &mut VecDeque::new()
+                    };
+
+                    for val in vals {
+                        list.push_back(val);
+                    }
+                    length = list.len();
+
+                    if insert_new_list {
+                        let list = list.to_owned();
+                        db_lock.insert(key, RedisValue::new(RedisData::List { list }, None));
                     }
                 }
 

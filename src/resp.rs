@@ -35,7 +35,7 @@ impl RedisValue {
 #[derive(Debug, Clone)]
 pub enum RedisData {
     String { data: Bytes },
-    List { data: VecDeque<Bytes> },
+    List { list: VecDeque<Bytes> },
 }
 
 #[derive(thiserror::Error, Debug)]
