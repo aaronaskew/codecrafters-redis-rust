@@ -146,10 +146,22 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                         Ok(Command::LLen { key: key.into() })
                     }
                     "LPOP"
-                        if v.len() == 2
+                        if (v.len() == 2 || v.len() == 3)
                             && let RespElement::BulkString { val: key } = &v[1] =>
                     {
-                        Ok(Command::LPop { key: key.into() })
+                        let count = if v.len() == 3
+                            && let RespElement::BulkString { val: count } = &v[2]
+                            && let Ok(count) = count.parse()
+                        {
+                            Some(count)
+                        } else {
+                            None
+                        };
+
+                        Ok(Command::LPop {
+                            key: key.into(),
+                            count,
+                        })
                     }
 
                     _cmd => Err(nom::error::Error::new(

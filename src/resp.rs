@@ -17,7 +17,7 @@ pub enum Command {
     LRange { key: String, start: i64, stop: i64 },
     LPush { key: String, vals: Vec<Bytes> },
     LLen { key: String },
-    LPop { key: String },
+    LPop { key: String, count: Option<usize> },
 }
 
 #[derive(Debug, Clone)]

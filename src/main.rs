@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bytes::Bytes;
 use nom::{Parser, combinator::all_consuming};
 use std::{
     collections::{HashMap, VecDeque},
@@ -223,25 +224,44 @@ async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
 
             stream.write_all(&resp_integer(length as i64)).await?;
         }
-        Command::LPop { key } => {
-            let mut result = None;
+        Command::LPop { key, count } => {
+            let byte_string_result: Bytes;
 
             {
                 let mut db_lock = db.lock().unwrap();
 
-                if let Some(value) = db_lock.get_mut(&key)
-                    && let RedisData::List { list } = &mut value.data
-                    && !list.is_empty()
-                {
-                    result = list.pop_front();
+                if let Some(count) = count {
+                    let mut result_vec = vec![];
+
+                    if let Some(value) = db_lock.get_mut(&key)
+                        && let RedisData::List { list } = &mut value.data
+                        && !list.is_empty()
+                    {
+                        let count = count.max(list.len());
+
+                        for _ in 0..count {
+                            result_vec.push(RespElement::BulkString {
+                                val: String::from_utf8_lossy(&list.pop_front().unwrap()).into(),
+                            });
+                        }
+                    }
+
+                    byte_string_result = resp_array(result_vec);
+                } else {
+                    let mut result = None;
+
+                    if let Some(value) = db_lock.get_mut(&key)
+                        && let RedisData::List { list } = &mut value.data
+                        && !list.is_empty()
+                    {
+                        result = Some(String::from_utf8_lossy(&list.pop_front().unwrap()).into());
+                    }
+
+                    byte_string_result = resp_bulk_string(result);
                 }
             }
 
-            stream
-                .write_all(&resp_bulk_string(
-                    result.map(|res| String::from_utf8_lossy(&res).into()),
-                ))
-                .await?;
+            stream.write_all(&byte_string_result).await?;
         }
     }
     Ok(())
