@@ -16,14 +16,14 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
 
-type Db = Arc<Mutex<HashMap<String, Bytes>>>;
+type Db = Arc<Mutex<HashMap<String, RedisValue>>>;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -56,11 +56,6 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
             break;
         }
 
-        // dbg!(
-        //     "input buf: {}",
-        //     String::from_utf8_lossy(&buf[..num_bytes_read])
-        // );
-
         let (_, command) = all_consuming(parse_command)
             .parse(&buf[..num_bytes_read])
             .map_err(|err| nom::Err::Error(err.to_string()))?;
@@ -85,9 +80,25 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
                 let value;
 
                 {
-                    let db = db.lock().unwrap();
+                    let db_lock = db.lock().unwrap();
 
-                    value = db.get(&key).cloned();
+                    let redis_value = db_lock.get(&key).cloned();
+
+                    if let Some(redis_value) = redis_value {
+                        if let Some(expiration) = redis_value.expiration {
+                            let now = Instant::now();
+                            let expiration_time = redis_value.timestamp + expiration;
+                            if now < expiration_time {
+                                value = Some(redis_value.data);
+                            } else {
+                                value = None;
+                            }
+                        } else {
+                            value = Some(redis_value.data);
+                        }
+                    } else {
+                        value = None;
+                    }
                 }
 
                 let response = if let Some(val) = value {
@@ -102,6 +113,23 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct RedisValue {
+    data: Bytes,
+    timestamp: Instant,
+    expiration: Option<Duration>,
+}
+
+impl RedisValue {
+    fn new(data: Bytes, expiration: Option<Duration>) -> Self {
+        Self {
+            data,
+            timestamp: Instant::now(),
+            expiration,
+        }
+    }
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -130,7 +158,7 @@ fn resp_bulk_string(input: String) -> Bytes {
 enum Command {
     Ping,
     Echo { val: String },
-    Set { key: String, val: Bytes },
+    Set { key: String, val: RedisValue },
     Get { key: String },
 }
 
@@ -167,7 +195,7 @@ fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                         Ok(Command::Echo { val })
                     }
                     "SET"
-                        if v.len() > 2
+                        if v.len() >= 3
                             && matches!(&v[1], RespElement::BulkString { val: _ })
                             && matches!(&v[2], RespElement::BulkString { val: _ }) =>
                     {
@@ -178,9 +206,33 @@ fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                             panic!()
                         };
 
+                        let mut value = RedisValue::new(Bytes::from(val.clone()), None);
+
+                        if v.len() >= 5
+                            && let RespElement::BulkString {
+                                val: expiration_option,
+                            } = &v[3]
+                            && let RespElement::BulkString {
+                                val: expiration_time,
+                            } = &v[4]
+                        {
+                            match expiration_option.to_uppercase().as_str() {
+                                "PX" => {
+                                    value.expiration = Some(Duration::from_millis(
+                                        expiration_time.parse().unwrap(),
+                                    ));
+                                }
+                                "EX" => {
+                                    value.expiration =
+                                        Some(Duration::from_secs(expiration_time.parse().unwrap()));
+                                }
+                                _ => unimplemented!(),
+                            }
+                        }
+
                         Ok(Command::Set {
                             key: key.clone(),
-                            val: Bytes::from(val.clone()),
+                            val: value,
                         })
                     }
                     "GET" if v.len() > 1 && matches!(&v[1], RespElement::BulkString { val: _ }) => {
