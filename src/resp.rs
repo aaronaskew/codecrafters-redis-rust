@@ -3,6 +3,7 @@ use bytes::Bytes;
 
 use std::{
     collections::VecDeque,
+    fmt::Display,
     time::{Duration, Instant},
 };
 
@@ -13,6 +14,7 @@ pub enum Command {
     Set { key: String, val: RedisValue },
     Get { key: String },
     RPush { key: String, vals: Vec<Bytes> },
+    LRange { key: String, start: i64, stop: i64 },
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,16 @@ pub enum RespElement {
     Integer { val: i64 },
 }
 
+impl Display for RespElement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RespElement::SimpleString { _val } => write!(f, "+{_val}\r\n"),
+            RespElement::BulkString { val } => write!(f, "${}\r\n{}\r\n", val.len(), val),
+            RespElement::Integer { val } => write!(f, ":{}\r\n", val),
+        }
+    }
+}
+
 pub fn resp_simple_string(input: String) -> Result<Bytes, RespError> {
     if input.chars().any(|c| c == '\r' || c == '\n') {
         return Err(RespError::SimpleStringInvalidChar);
@@ -71,4 +83,14 @@ pub fn resp_bulk_string(input: Option<String>) -> Bytes {
 
 pub fn resp_integer(input: i64) -> Bytes {
     format!(":{}\r\n", input).into()
+}
+
+pub fn resp_array(input: Vec<RespElement>) -> Bytes {
+    format!("*{}\r\n{}", input.len(), {
+        input
+            .iter()
+            .map(|element| element.to_string())
+            .collect::<String>()
+    })
+    .into()
 }

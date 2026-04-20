@@ -105,6 +105,20 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                             vals,
                         })
                     }
+                    "LRANGE"
+                        if v.len() == 4
+                            && let RespElement::BulkString { val: key } = &v[1]
+                            && let RespElement::BulkString { val: start } = &v[2]
+                            && let RespElement::BulkString { val: stop } = &v[3]
+                            && let Ok(start) = start.parse::<i64>()
+                            && let Ok(stop) = stop.parse::<i64>() =>
+                    {
+                        Ok(Command::LRange {
+                            key: key.into(),
+                            start,
+                            stop,
+                        })
+                    }
 
                     _cmd => Err(nom::error::Error::new(
                         String::from_utf8_lossy(input).into(),

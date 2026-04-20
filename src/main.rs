@@ -131,6 +131,41 @@ async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
 
                 stream.write_all(&resp_integer(length as i64)).await?;
             }
+            Command::LRange { key, start, stop } => {
+                assert!(start >= 0);
+                assert!(stop >= 0);
+
+                let mut result_vec: Vec<RespElement> = vec![];
+
+                // Mutex block
+                {
+                    let db_lock = db.lock().unwrap();
+
+                    if start <= stop
+                        && let Some(RedisValue {
+                            data,
+                            timestamp: _,
+                            expiration: _,
+                        }) = db_lock.get(&key)
+                        && let RedisData::List { list } = data
+                        && start < list.len() as i64
+                    {
+                        for val in list
+                            .iter()
+                            .take((stop as usize).min(list.len() - 1) + 1)
+                            .skip(start as usize)
+                        {
+                            let val = val.clone();
+
+                            result_vec.push(RespElement::BulkString {
+                                val: String::from_utf8_lossy(&val).into(),
+                            });
+                        }
+                    }
+                }
+
+                stream.write_all(&resp_array(result_vec)).await?;
+            }
         }
     }
 
