@@ -223,6 +223,26 @@ async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
 
             stream.write_all(&resp_integer(length as i64)).await?;
         }
+        Command::LPop { key } => {
+            let mut result = None;
+
+            {
+                let mut db_lock = db.lock().unwrap();
+
+                if let Some(value) = db_lock.get_mut(&key)
+                    && let RedisData::List { list } = &mut value.data
+                    && !list.is_empty()
+                {
+                    result = list.pop_front();
+                }
+            }
+
+            stream
+                .write_all(&resp_bulk_string(
+                    result.map(|res| String::from_utf8_lossy(&res).into()),
+                ))
+                .await?;
+        }
     }
     Ok(())
 }

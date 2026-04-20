@@ -145,6 +145,12 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                     {
                         Ok(Command::LLen { key: key.into() })
                     }
+                    "LPOP"
+                        if v.len() == 2
+                            && let RespElement::BulkString { val: key } = &v[1] =>
+                    {
+                        Ok(Command::LPop { key: key.into() })
+                    }
 
                     _cmd => Err(nom::error::Error::new(
                         String::from_utf8_lossy(input).into(),
