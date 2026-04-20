@@ -13,7 +13,9 @@ use nom::{
 };
 
 use std::{
+    collections::HashMap,
     io::{Read, Write},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -21,24 +23,30 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+type Db = Arc<Mutex<HashMap<String, Bytes>>>;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:6379").await?;
 
-    println!("listening on 127.0.0.1:6379");
+    // println!("listening on 127.0.0.1:6379");
+
+    let db: Db = Arc::new(Mutex::new(HashMap::new()));
 
     loop {
         let (stream, _) = listener.accept().await?;
 
+        let db = db.clone();
+
         tokio::spawn(async move {
-            if let Err(e) = handle_stream(stream).await {
+            if let Err(e) = handle_socket(stream, db).await {
                 eprintln!("Error: {}", e);
             }
         });
     }
 }
 
-async fn handle_stream(mut stream: TcpStream) -> Result<()> {
+async fn handle_socket(mut stream: TcpStream, db: Db) -> Result<()> {
     let mut buf = [0; 1024];
 
     loop {
@@ -48,10 +56,10 @@ async fn handle_stream(mut stream: TcpStream) -> Result<()> {
             break;
         }
 
-        dbg!(
-            "input buf: {}",
-            String::from_utf8_lossy(&buf[..num_bytes_read])
-        );
+        // dbg!(
+        //     "input buf: {}",
+        //     String::from_utf8_lossy(&buf[..num_bytes_read])
+        // );
 
         let (_, command) = all_consuming(parse_command)
             .parse(&buf[..num_bytes_read])
@@ -62,9 +70,33 @@ async fn handle_stream(mut stream: TcpStream) -> Result<()> {
         match command {
             Command::Ping => stream.write_all(b"+PONG\r\n").await?,
             Command::Echo { val } => {
+                stream.write_all(&resp_bulk_string(val)).await?;
+            }
+            Command::Set { key, val } => {
+                {
+                    let mut db = db.lock().unwrap();
+                    db.insert(key, val);
+                }
                 stream
-                    .write_all(format!("${}\r\n{}\r\n", val.len(), val).as_bytes())
+                    .write_all(&resp_simple_string("OK".to_string())?)
                     .await?;
+            }
+            Command::Get { key } => {
+                let value;
+
+                {
+                    let db = db.lock().unwrap();
+
+                    value = db.get(&key).cloned();
+                }
+
+                let response = if let Some(val) = value {
+                    resp_bulk_string(String::from_utf8_lossy(&val).into())
+                } else {
+                    null_bulk_string()
+                };
+
+                stream.write_all(&response).await?;
             }
         }
     }
@@ -72,10 +104,34 @@ async fn handle_stream(mut stream: TcpStream) -> Result<()> {
     Ok(())
 }
 
+#[derive(thiserror::Error, Debug)]
+enum RespError {
+    #[error("string contains \\r or \\n")]
+    SimpleStringInvalidChar,
+}
+
+fn null_bulk_string() -> Bytes {
+    "$-1\r\n".into()
+}
+
+fn resp_simple_string(input: String) -> Result<Vec<u8>, RespError> {
+    if input.chars().any(|c| c == '\r' || c == '\n') {
+        return Err(RespError::SimpleStringInvalidChar);
+    }
+
+    Ok(format!("+{input}\r\n").as_bytes().into())
+}
+
+fn resp_bulk_string(input: String) -> Bytes {
+    format!("${}\r\n{}\r\n", input.len(), input).into()
+}
+
 #[derive(Debug)]
 enum Command {
     Ping,
     Echo { val: String },
+    Set { key: String, val: Bytes },
+    Get { key: String },
 }
 
 #[derive(Debug)]
@@ -85,7 +141,7 @@ enum RespElement {
 }
 
 fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
-    println!("parse_command");
+    // println!("parse_command");
     resp_array
         .map_res(|v| {
             if v.is_empty() {
@@ -110,6 +166,31 @@ fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                         let val = val.to_owned();
                         Ok(Command::Echo { val })
                     }
+                    "SET"
+                        if v.len() > 2
+                            && matches!(&v[1], RespElement::BulkString { val: _ })
+                            && matches!(&v[2], RespElement::BulkString { val: _ }) =>
+                    {
+                        let RespElement::BulkString { val: key } = &v[1] else {
+                            panic!()
+                        };
+                        let RespElement::BulkString { val } = &v[2] else {
+                            panic!()
+                        };
+
+                        Ok(Command::Set {
+                            key: key.clone(),
+                            val: Bytes::from(val.clone()),
+                        })
+                    }
+                    "GET" if v.len() > 1 && matches!(&v[1], RespElement::BulkString { val: _ }) => {
+                        let RespElement::BulkString { val: key } = &v[1] else {
+                            panic!()
+                        };
+
+                        Ok(Command::Get { key: key.clone() })
+                    }
+
                     cmd => {
                         let cmd = String::from(cmd);
 
@@ -126,11 +207,11 @@ fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
 }
 
 fn resp_array(input: &[u8]) -> IResult<&[u8], Vec<RespElement>> {
-    println!("resp_array");
+    // println!("resp_array");
     preceded(char('*'), (complete::usize, crlf, many0(resp_element)))
         .map_res(|(count, _, v)| {
-            println!("resp_array count={}", count);
-            println!("resp_array vec.len={}", v.len());
+            // println!("resp_array count={}", count);
+            // println!("resp_array vec.len={}", v.len());
 
             if count != v.len() {
                 return Err(nom::error::Error::new(
@@ -146,12 +227,12 @@ fn resp_array(input: &[u8]) -> IResult<&[u8], Vec<RespElement>> {
 
 /// This will eventually parse all the valid RespElement types
 fn resp_element(input: &[u8]) -> IResult<&[u8], RespElement> {
-    println!("resp_element");
+    // println!("resp_element");
 
-    alt((resp_simple_string, resp_bulk_string)).parse(input)
+    alt((parse_resp_simple_string, parse_resp_bulk_string)).parse(input)
 }
 
-fn resp_bulk_string(input: &[u8]) -> IResult<&[u8], RespElement> {
+fn parse_resp_bulk_string(input: &[u8]) -> IResult<&[u8], RespElement> {
     let (input, byte_count) = preceded(char('$'), complete::usize).parse(input)?;
 
     delimited(crlf, take(byte_count), crlf)
@@ -163,16 +244,12 @@ fn resp_bulk_string(input: &[u8]) -> IResult<&[u8], RespElement> {
         .parse(input)
 }
 
-fn resp_simple_string(input: &[u8]) -> IResult<&[u8], RespElement> {
+fn parse_resp_simple_string(input: &[u8]) -> IResult<&[u8], RespElement> {
     delimited(char('+'), take_while(|c| c != b'\r' && c != b'\n'), crlf)
         .map(|val| {
             let val = String::from_utf8_lossy(val).to_string().to_owned();
 
-            let res = RespElement::SimpleString { _val: val };
-
-            dbg!(&res);
-
-            res
+            RespElement::SimpleString { _val: val }
         })
         .parse(input)
 }
