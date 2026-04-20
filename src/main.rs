@@ -237,7 +237,7 @@ async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
                         && let RedisData::List { list } = &mut value.data
                         && !list.is_empty()
                     {
-                        let count = count.max(list.len());
+                        let count = count.min(list.len());
 
                         for _ in 0..count {
                             result_vec.push(RespElement::BulkString {
