@@ -163,7 +163,20 @@ pub fn parse_command(input: &[u8]) -> IResult<&[u8], Command> {
                             count,
                         })
                     }
-
+                    "BLPOP"
+                        if v.len() == 3
+                            && let RespElement::BulkString { val: key } = &v[1]
+                            && let RespElement::BulkString { val: timeout } = &v[2] =>
+                    {
+                        Ok(Command::BLPop {
+                            key: key.into(),
+                            timeout: if timeout == "0" {
+                                None
+                            } else {
+                                Some(Duration::from_secs_f32(timeout.parse().unwrap()))
+                            },
+                        })
+                    }
                     _cmd => Err(nom::error::Error::new(
                         String::from_utf8_lossy(input).into(),
                         nom::error::ErrorKind::MapRes,

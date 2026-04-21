@@ -263,6 +263,55 @@ async fn run(command: Command, db: &Db, stream: &mut TcpStream) -> Result<()> {
 
             stream.write_all(&byte_string_result).await?;
         }
+        Command::BLPop { key, timeout } => {
+            println!("key: {key} timeout: {timeout:?}");
+
+            let mut byte_string = resp_null_array();
+
+            {
+                let mut db_lock = db.lock().unwrap();
+
+                // let start_time = Instant::now();
+
+                // loop {
+                let Some(value) = db_lock.get_mut(&key) else {
+                    panic!("can't get value with key: {key}");
+                };
+
+                let RedisData::List { list } = &mut value.data else {
+                    panic!("can't get list ");
+                };
+
+                println!("list {key} exists");
+
+                // }
+
+                // {
+
+                //     if let Some(value) = list.pop_front() {
+                //         println!("popped a thing: {}", String::from_utf8_lossy(&value));
+
+                //         byte_string = resp_array(vec![
+                //             RespElement::BulkString { val: key },
+                //             RespElement::BulkString {
+                //                 val: String::from_utf8_lossy(&value).into(),
+                //             },
+                //         ]);
+
+                //         break;
+                //     } else {
+                //         println!("list is empty");
+                //     }
+                //     // } else if let Some(timeout) = timeout
+                //     //     && Instant::now() > start_time + timeout
+                //     // {
+                //     //     break;
+                //     // }
+                // }
+            }
+
+            stream.write_all(&byte_string).await?;
+        }
     }
     Ok(())
 }

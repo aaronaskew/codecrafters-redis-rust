@@ -10,14 +10,40 @@ use std::{
 #[derive(Debug)]
 pub enum Command {
     Ping,
-    Echo { val: String },
-    Set { key: String, val: RedisValue },
-    Get { key: String },
-    RPush { key: String, vals: Vec<Bytes> },
-    LRange { key: String, start: i64, stop: i64 },
-    LPush { key: String, vals: Vec<Bytes> },
-    LLen { key: String },
-    LPop { key: String, count: Option<usize> },
+    Echo {
+        val: String,
+    },
+    Set {
+        key: String,
+        val: RedisValue,
+    },
+    Get {
+        key: String,
+    },
+    RPush {
+        key: String,
+        vals: Vec<Bytes>,
+    },
+    LRange {
+        key: String,
+        start: i64,
+        stop: i64,
+    },
+    LPush {
+        key: String,
+        vals: Vec<Bytes>,
+    },
+    LLen {
+        key: String,
+    },
+    LPop {
+        key: String,
+        count: Option<usize>,
+    },
+    BLPop {
+        key: String,
+        timeout: Option<Duration>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -96,4 +122,8 @@ pub fn resp_array(input: Vec<RespElement>) -> Bytes {
             .collect::<String>()
     })
     .into()
+}
+
+pub fn resp_null_array() -> Bytes {
+    "*-1\r\n".to_string().into()
 }
